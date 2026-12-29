@@ -28,6 +28,8 @@ which modes exist at all.  For ``diffrax.diffeqsolve`` (diffrax 0.7):
     DirectAdjoint                  yes       yes       yes      yes      any
     =============================  ========  ========  =======  =======  ============
 
+The table is checked by ``tests/sqp/test_diffrax_adjoints.py``.
+
 The defaults (reverse gradient, forward Jacobian, forward-over-reverse Hessian)
 are the cheapest combination for an ordinary JAX function and are what the
 solver has always used.  A callable is used verbatim and is never

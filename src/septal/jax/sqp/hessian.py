@@ -234,13 +234,11 @@ def lagrangian_grad(
         Number of general constraints.
     gradient:
         Objective-gradient mode (``"reverse"`` or ``"forward"``) or a callable
-        ``(x, p) -> (n,)``.
+        ``(x, p) -> (n,)``.  The result is reshaped to ``(n,)``, so a callable
+        may return any array with ``n`` elements.
     jacobian:
         Constraint-Jacobian mode (``"forward"`` or ``"reverse"``) or a callable
-        ``(x, p) -> (n_g, n)``.
-
-    The gradient and Jacobian are reshaped to ``(n,)`` and ``(n_g, n)``, so a
-    callable may return any array with that many elements.
+        ``(x, p) -> (n_g, n)``.  The result is reshaped to ``(n_g, n)``.
 
     Returns
     -------

@@ -292,6 +292,11 @@ problem = ParametricNLPProblem(
 cfg = SQPConfig(use_exact_hessian=False)      # no second derivatives through that adjoint
 ```
 
+`use_exact_hessian` defaults to `True`, so setting the gradient and Jacobian modes is
+not enough when no Hessian mode is available. When a mode fails, JAX's error is raised
+with a paragraph appended that names the field and mode and what to change. The table
+above is checked by `tests/sqp/test_diffrax_adjoints.py`.
+
 ### `SQPConfig` (`septal.jax.sqp`)
 
 | Parameter | Default | Description |

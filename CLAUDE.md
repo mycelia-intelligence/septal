@@ -87,7 +87,8 @@ CI runs `black --check .` with black 22.x; keep the tree black-clean.
 5. `x_new = clip(x + α·d, lb, ub)`
 6. Evaluate `f_new, g_new, merit_new`
 7. Compute `∇L` at `x_new`
-8. Hessian update (BFGS or `regularised_lagrangian_hessian`)
+8. Hessian update (BFGS or `regularised_lagrangian_hessian`). The BFGS secant vector is
+   `y = ∇L(x_new, λ_new) − ∇L(x, λ_new)`: one set of multipliers, not `state.grad_lag`
 9. KKT residuals → `stationarity, feasibility`
 10. `converged = is_converged(stat, feas, cfg)`; restoration-phase bookkeeping (exit when
     `θ_new ≤ restoration_kappa·θ_entry`, stall when `α = 0` or `restoration_max_iter` reached)
@@ -246,7 +247,14 @@ mode, `custom_vjp` has no forward mode, and a diffrax solve supports what its ad
 (default `RecursiveCheckpointAdjoint`: first-order reverse only; `ForwardMode`: forward only,
 so the exact Hessian must be `"forward-over-forward"`; `DirectAdjoint`: everything).
 `tests/sqp/test_derivatives.py` solves a forward-only and a reverse-only problem and checks
-that the defaults fail on them.
+that the defaults fail on them. `tests/sqp/test_diffrax_adjoints.py` checks the diffrax
+pairing cell by cell (diffrax is in the `dev` extra for this only; update that file and the
+three copies of the table together).
+
+Autodiff providers are wrapped by `_with_mode_hint`: a failure is re-raised as the same
+exception with a paragraph naming the field and mode (`"septal: raised while computing …"`).
+Callables are returned untouched. Outputs are reshaped to `(n,)`, `(n_g, n)`, `(n, n)` at
+every use site, so a callable may return a row, column or flat array.
 
 ### Exact Hessian and inertia correction
 

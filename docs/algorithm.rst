@@ -222,6 +222,13 @@ what is available.  For ``diffrax.diffeqsolve`` (diffrax 0.7):
 
 The library defaults (reverse gradient, forward Jacobian, forward-over-reverse
 Hessian) therefore work through a diffrax solve only with ``DirectAdjoint``.
+The table is checked by ``tests/sqp/test_diffrax_adjoints.py``.
+
+``use_exact_hessian`` defaults to ``True``, so setting the gradient and
+Jacobian modes is not enough when no Hessian mode is available: also set
+``SQPConfig(use_exact_hessian=False)``.  When a mode fails, JAX's error is
+re-raised with a paragraph appended that names the field and mode that produced
+it and what to change.
 
 Ruiz equilibration
 ~~~~~~~~~~~~~~~~~~
