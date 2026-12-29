@@ -79,6 +79,22 @@ class TestProviders:
         np.testing.assert_allclose(val, f(X, P), rtol=1e-12)
         np.testing.assert_allclose(grad, grad_f(X, P), rtol=1e-12)
 
+    @pytest.mark.parametrize("mode", GRADIENT_MODES)
+    def test_value_and_gradient_evaluates_the_objective_once(self, mode):
+        # The value comes out of the same pass as the gradient.  For an
+        # objective that integrates an ODE a second evaluation is a second
+        # solve.
+        calls = []
+
+        def counted(x, p):
+            calls.append(1)
+            return f(x, p)
+
+        val, grad = value_and_gradient_fn(counted, mode)(X, P)
+        assert len(calls) == 1
+        np.testing.assert_allclose(val, f(X, P), rtol=1e-12)
+        np.testing.assert_allclose(grad, grad_f(X, P), rtol=1e-12)
+
     @pytest.mark.parametrize("mode", JACOBIAN_MODES)
     def test_jacobian_modes_match_the_closed_form(self, mode):
         np.testing.assert_allclose(jacobian_fn(g, mode)(X, P), jac_g(X, P), rtol=1e-12)

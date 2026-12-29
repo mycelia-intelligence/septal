@@ -174,14 +174,33 @@ def value_and_gradient_fn(
     """Return ``value_and_grad(x, p) -> (f, ∇f)`` for *objective*.
 
     In reverse mode this is ``jax.value_and_grad`` (one forward and one backward
-    pass).  In forward mode, and with a user-supplied gradient, the value is a
-    separate evaluation of *objective*.
+    pass).  In forward mode the value is taken from the primal pass of the
+    JVPs, so *objective* is still evaluated once.  With a user-supplied
+    gradient the value is a separate evaluation of *objective*.
     """
     if mode == "reverse":
         return _with_mode_hint(
             jax.value_and_grad(objective), "objective_gradient", "reverse"
         )
-    grad = gradient_fn(objective, mode)
+    if mode == "forward":
+
+        def _value_twice(x: jnp.ndarray, p: jnp.ndarray) -> tuple[Any, Any]:
+            f = objective(x, p)
+            return f, f  # (differentiated output, auxiliary output)
+
+        grad_and_value = _with_mode_hint(
+            jax.jacfwd(_value_twice, has_aux=True), "objective_gradient", "forward"
+        )
+
+        def _value_and_grad_forward(
+            x: jnp.ndarray, p: jnp.ndarray
+        ) -> tuple[jnp.ndarray, jnp.ndarray]:
+            grad_f, f = grad_and_value(x, p)
+            return f, grad_f
+
+        return _value_and_grad_forward
+
+    grad = gradient_fn(objective, mode)  # a callable, or raises on a bad mode
 
     def _value_and_grad(
         x: jnp.ndarray, p: jnp.ndarray
