@@ -312,6 +312,78 @@ class TestCallables:
         assert not np.allclose(state.x, circle_solution(1.0), atol=1e-3)
 
 
+class TestCallableOutputShapes:
+    """A callable's output is brought to the solver's shape wherever it is used.
+
+    A gradient returned as a column would otherwise broadcast against the
+    ``(n,)`` term ``Jᵀλ`` into an ``(n, n)`` array instead of raising.
+    """
+
+    def test_lagrangian_grad_takes_a_column_gradient_and_a_flat_jacobian(self):
+        ref = lagrangian_grad(X, LAM, P, f, g, 2)
+        out = lagrangian_grad(
+            X,
+            LAM,
+            P,
+            f,
+            g,
+            2,
+            gradient=lambda x, p: grad_f(x, p).reshape(3, 1),
+            jacobian=lambda x, p: jac_g(x, p).reshape(-1),
+        )
+        assert out.shape == (3,)
+        np.testing.assert_allclose(out, ref, rtol=1e-12)
+
+    def test_kkt_residuals_takes_a_column_gradient(self):
+        # With these multipliers the broadcast (3, 3) "gradient" has a larger
+        # max-norm than the true one, so the stationarity residual is wrong.
+        lam = -LAM
+        lhs, rhs = jnp.full(2, -jnp.inf), jnp.zeros(2)
+        ref = kkt_residuals(X, lam, P, f, g, lhs, rhs, 2)
+        out = kkt_residuals(
+            X,
+            lam,
+            P,
+            f,
+            g,
+            lhs,
+            rhs,
+            2,
+            gradient=lambda x, p: grad_f(x, p).reshape(3, 1),
+        )
+        np.testing.assert_allclose(out[0], ref[0], rtol=1e-12)
+        np.testing.assert_allclose(out[1], ref[1], rtol=1e-12)
+
+    def test_lagrangian_hessian_takes_a_flat_hessian(self):
+        out = lagrangian_hessian(
+            X,
+            LAM,
+            P,
+            f,
+            g,
+            2,
+            hessian=lambda x, lam, p: hess_lagrangian(x, lam, p).reshape(-1),
+        )
+        assert out.shape == (3, 3)
+        np.testing.assert_allclose(out, hess_lagrangian(X, LAM, P), rtol=1e-12)
+
+    @pytest.mark.parametrize("cfg", [CFG_EXACT, CFG_BFGS], ids=["exact", "bfgs"])
+    def test_a_solve_is_unaffected_by_the_shapes(self, cfg):
+        prob = circle_problem(
+            objective_gradient=lambda x, p: (2.0 * (x - jnp.array([2.0, 1.0]))).reshape(
+                1, 2
+            ),
+            constraint_jacobian=lambda x, p: 2.0 * x,  # (2,), not (1, 2)
+        )
+        state = sqp_solve_single(prob, X0, jnp.array([1.0]), cfg)
+        assert bool(state.converged)
+        np.testing.assert_allclose(state.x, circle_solution(1.0), atol=1e-5)
+
+    def test_a_wrong_number_of_elements_raises(self):
+        with pytest.raises(TypeError, match="reshape"):
+            lagrangian_grad(X, LAM, P, f, g, 2, gradient=lambda x, p: jnp.ones((3, 3)))
+
+
 # ---------------------------------------------------------------------------
 # Functions that only one autodiff mode can differentiate
 # ---------------------------------------------------------------------------

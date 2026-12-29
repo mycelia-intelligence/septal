@@ -193,14 +193,16 @@ def lagrangian_hessian(
         Autodiff mode (one of
         :data:`~septal.jax.sqp.derivatives.HESSIAN_MODES`; the default
         ``"forward-over-reverse"`` is what ``jax.hessian`` does) or a callable
-        ``(x, lam, p) -> (n, n)``.
+        ``(x, lam, p) -> (n, n)``.  The result is reshaped to ``(n, n)``.
 
     Returns
     -------
     jnp.ndarray, shape ``(n, n)``
         ``∇²f(x, p) + Σᵢ λᵢ ∇²gᵢ(x, p)``.
     """
-    return hessian_fn(objective, constraints, n_g, hessian)(x, lam, p)
+    n = x.shape[0]
+    H = hessian_fn(objective, constraints, n_g, hessian)(x, lam, p)
+    return jnp.reshape(H, (n, n))
 
 
 def lagrangian_grad(
@@ -237,13 +239,20 @@ def lagrangian_grad(
         Constraint-Jacobian mode (``"forward"`` or ``"reverse"``) or a callable
         ``(x, p) -> (n_g, n)``.
 
+    The gradient and Jacobian are reshaped to ``(n,)`` and ``(n_g, n)``, so a
+    callable may return any array with that many elements.
+
     Returns
     -------
     jnp.ndarray, shape ``(n,)``
         ``∇f(x, p) + J_g(x, p)ᵀ λ``.
     """
-    grad_f = gradient_fn(objective, gradient)(x, p)
+    # Reshape rather than trust the shape: a user callable may return a row,
+    # a column or a flat array, and a column gradient would broadcast against
+    # Jᵀλ into an (n, n) array instead of raising.
+    n = x.shape[0]
+    grad_f = jnp.reshape(gradient_fn(objective, gradient)(x, p), (n,))
     if n_g > 0 and constraints is not None:
-        jac_g = jacobian_fn(constraints, jacobian)(x, p)  # (n_g, n)
+        jac_g = jnp.reshape(jacobian_fn(constraints, jacobian)(x, p), (n_g, n))
         return grad_f + jac_g.T @ lam  # type: ignore[no-any-return]
     return grad_f  # type: ignore[no-any-return]

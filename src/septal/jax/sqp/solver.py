@@ -129,7 +129,9 @@ def init_sqp_state(
     ub_arr = jnp.asarray(problem.ub, dtype=jnp.float64).reshape(n)
 
     # Projected-gradient stationarity (dual-free at k=0 since lam0=0).
-    grad_f0 = gradient_fn(problem.objective, problem.objective_gradient)(x0, p)
+    grad_f0 = jnp.reshape(
+        gradient_fn(problem.objective, problem.objective_gradient)(x0, p), (n,)
+    )
     stat0 = jnp.max(jnp.abs(jnp.clip(x0 - grad_f0, lb_arr, ub_arr) - x0))
 
     # Initial feasibility
@@ -223,11 +225,11 @@ def make_sqp_step(
         # 1. Gradients and constraint evaluation
         f_val, grad_f = value_and_grad_f(x, p)
         f_val = jnp.asarray(f_val).reshape(())
-        grad_f = grad_f.reshape(n)
+        grad_f = jnp.reshape(grad_f, (n,))
 
         if n_g > 0 and problem.constraints is not None and jac_g_fn is not None:
             g_val = problem.constraints(x, p).reshape(n_g)
-            jac_g = jac_g_fn(x, p).reshape(n_g, n)
+            jac_g = jnp.reshape(jac_g_fn(x, p), (n_g, n))
         else:
             g_val = jnp.zeros(0, dtype=jnp.float64)
             jac_g = jnp.zeros((0, n), dtype=jnp.float64)

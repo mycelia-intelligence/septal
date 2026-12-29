@@ -86,11 +86,12 @@ def kkt_residuals(
     feasibility : jnp.ndarray
         Scalar constraint violation in the L∞ norm.
     """
-    grad_f = gradient_fn(objective, gradient)(x, p)
+    n = x.shape[0]
+    grad_f = jnp.reshape(gradient_fn(objective, gradient)(x, p), (n,))
 
     if n_g > 0 and constraints is not None:
         g_val = constraints(x, p).reshape(n_g)
-        jac_g = jacobian_fn(constraints, jacobian)(x, p).reshape(n_g, x.shape[0])
+        jac_g = jnp.reshape(jacobian_fn(constraints, jacobian)(x, p), (n_g, n))
         grad_lag = grad_f + jac_g.T @ lam
 
         rhs = jnp.asarray(constraint_rhs).reshape(n_g)
