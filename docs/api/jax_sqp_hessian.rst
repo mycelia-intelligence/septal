@@ -18,7 +18,8 @@ Choosing between BFGS and exact Hessian
      - Exact (``use_exact_hessian=True``)
    * - Cost per iter
      - :math:`O(n^2)` (rank-2 update)
-     - :math:`O(n^2)` forward passes via ``jax.hessian``
+     - :math:`O(n^2)` AD passes, in the mode set by
+       ``ParametricNLPProblem.lagrangian_hessian``
    * - Accuracy
      - Approximate (improves over iterations)
      - Exact (full second-order information)

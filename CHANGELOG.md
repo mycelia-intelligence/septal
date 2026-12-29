@@ -4,6 +4,24 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Configurable derivatives on `ParametricNLPProblem`: `objective_gradient`
+  (`"reverse"` | `"forward"` | callable), `constraint_jacobian` (`"forward"` |
+  `"reverse"` | callable) and `lagrangian_hessian` (`"forward-over-reverse"` |
+  `"forward-over-forward"` | `"reverse-over-reverse"` | `"reverse-over-forward"` |
+  callable). The defaults are the modes the solver has always used, so existing
+  problems are unaffected. A callable is used as given and never differentiated.
+  This makes the solver usable on functions that support only one autodiff mode,
+  notably objectives and constraints that integrate an ODE: with diffrax's default
+  adjoint use reverse-mode gradient and Jacobian with BFGS; with `ForwardMode` use
+  forward modes and a forward-over-forward exact Hessian.
+- `septal.jax.sqp.derivatives` with `gradient_fn`, `value_and_gradient_fn`,
+  `jacobian_fn` and `hessian_fn`; `lagrangian_grad`, `lagrangian_hessian`,
+  `regularised_lagrangian_hessian` and `kkt_residuals` accept the same choices as
+  keyword arguments.
+
 ## [0.3.1] - 2026-11-26
 
 ### Added

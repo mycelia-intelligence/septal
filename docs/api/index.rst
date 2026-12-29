@@ -11,6 +11,7 @@ JAX SQP solver
    jax_sqp_solver
    jax_sqp_qp
    jax_sqp_hessian
+   jax_sqp_derivatives
    jax_sqp_linesearch
    jax_sqp_convergence
    jax_sqp_factory

@@ -27,6 +27,8 @@ src/septal/
     │                               soc_correction, restoration_direction,
     │                               restoration_line_search  ("filter" mode, default)
     ├── convergence.py              kkt_residuals, complementarity_residual, is_converged
+    ├── derivatives.py              gradient_fn, value_and_gradient_fn, jacobian_fn, hessian_fn,
+    │                               GRADIENT_MODES / JACOBIAN_MODES / HESSIAN_MODES
     ├── _cond.py                    batch_aware_cond (lax.cond that keeps constants unbatched under vmap)
     └── factory.py                  ParametricSQPFactory
 tests/
@@ -229,9 +231,26 @@ def sqp_step(state, _):
     return frozen, None
 ```
 
+### Derivatives go through `derivatives.py`
+
+`ParametricNLPProblem` carries `objective_gradient`, `constraint_jacobian` and
+`lagrangian_hessian`: each an autodiff mode string or a callable. Never call `jax.grad`,
+`jax.jacfwd`, `jax.jacrev` or `jax.hessian` on the user's objective or constraints directly;
+use `gradient_fn` / `value_and_gradient_fn` / `jacobian_fn` / `hessian_fn`, or pass the
+problem's fields to `lagrangian_grad(..., gradient=, jacobian=)`,
+`regularised_lagrangian_hessian(..., hessian=)` and `kkt_residuals(..., gradient=, jacobian=)`.
+The defaults (`"reverse"`, `"forward"`, `"forward-over-reverse"`) are the historical behaviour.
+
+The reason is that some functions support only one mode: `lax.while_loop` has no reverse
+mode, `custom_vjp` has no forward mode, and a diffrax solve supports what its adjoint does
+(default `RecursiveCheckpointAdjoint`: first-order reverse only; `ForwardMode`: forward only,
+so the exact Hessian must be `"forward-over-forward"`; `DirectAdjoint`: everything).
+`tests/sqp/test_derivatives.py` solves a forward-only and a reverse-only problem and checks
+that the defaults fail on them.
+
 ### Exact Hessian and inertia correction
 
-`lagrangian_hessian` uses `jax.hessian` — expensive (O(n²) forward passes) but accurate.
+`lagrangian_hessian` defaults to forward-over-reverse (`jax.hessian`) — expensive (O(n²) forward passes) but accurate.
 `regularised_lagrangian_hessian` adds `τ·I` where `τ = max(0, -λ_min + delta)` to ensure PD.
 Use `use_exact_hessian=True` for constrained problems with curved manifolds.
 

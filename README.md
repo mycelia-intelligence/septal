@@ -251,10 +251,46 @@ class ParametricNLPProblem:
     constraint_lhs:  Optional[Any]     = None    # (n_g,) lower bound on g
     constraint_rhs:  Optional[Any]     = None    # (n_g,) upper bound on g
     n_constraints:   Optional[int]     = None    # inferred from g if None
+    objective_gradient:  str | Callable = "reverse"               # or "forward", or (x, p) -> (n,)
+    constraint_jacobian: str | Callable = "forward"               # or "reverse", or (x, p) -> (n_g, n)
+    lagrangian_hessian:  str | Callable = "forward-over-reverse"  # see "Derivative modes"
 ```
 
 Equality constraint: set `constraint_lhs[i] = constraint_rhs[i] = c`.
 Inequality `g(x) ≤ 0`: set `constraint_lhs[i] = -inf`, `constraint_rhs[i] = 0`.
+
+### Derivative modes
+
+The solver needs `∇f`, the constraint Jacobian `J_g` and, with
+`use_exact_hessian=True`, the Lagrangian Hessian `∇²_xx L`. Each is set per problem,
+either as an autodiff mode or as a callable that is used as given and never
+differentiated:
+
+| Field | Modes | Callable signature |
+|---|---|---|
+| `objective_gradient` | `"reverse"` (default), `"forward"` | `(x, p) -> (n,)` |
+| `constraint_jacobian` | `"forward"` (default), `"reverse"` | `(x, p) -> (n_g, n)` |
+| `lagrangian_hessian` | `"forward-over-reverse"` (default), `"forward-over-forward"`, `"reverse-over-reverse"`, `"reverse-over-forward"` | `(x, lam, p) -> (n, n)` |
+
+The defaults are the cheapest choice for an ordinary JAX function. Change them when
+a function does not support a mode: a `lax.while_loop` has no reverse mode, a
+`jax.custom_vjp` function has no forward mode, and a differential-equation solve
+supports what its adjoint method supports. For `diffrax.diffeqsolve` (diffrax 0.7):
+
+| diffrax adjoint | `objective_gradient` | `constraint_jacobian` | exact `lagrangian_hessian` |
+|---|---|---|---|
+| `RecursiveCheckpointAdjoint` (default) | `"reverse"` | `"reverse"` | none — use BFGS |
+| `ForwardMode` | `"forward"` | `"forward"` | `"forward-over-forward"` |
+| `DirectAdjoint` | any | any | any |
+
+```python
+problem = ParametricNLPProblem(
+    objective=f, constraints=g, ...,          # f and g integrate an ODE with diffrax
+    objective_gradient="reverse",             # default adjoint: reverse mode only
+    constraint_jacobian="reverse",
+)
+cfg = SQPConfig(use_exact_hessian=False)      # no second derivatives through that adjoint
+```
 
 ### `SQPConfig` (`septal.jax.sqp`)
 
@@ -388,7 +424,7 @@ At iterate `(x_k, λ_k)`:
 
 ### Robustness features
 
-**Exact Lagrangian Hessian** (`use_exact_hessian=True`): computes `∇²_xx L = ∇²f + Σ λᵢ ∇²gᵢ` via `jax.hessian`. Combined with inertia correction (`hess_reg_delta`) to ensure the QP Hessian remains PD on curved constraint manifolds.
+**Exact Lagrangian Hessian** (`use_exact_hessian=True`): computes `∇²_xx L = ∇²f + Σ λᵢ ∇²gᵢ` in the autodiff mode set by `ParametricNLPProblem.lagrangian_hessian` (default forward-over-reverse, i.e. `jax.hessian`). Combined with inertia correction (`hess_reg_delta`) to ensure the QP Hessian remains PD on curved constraint manifolds.
 
 **Ruiz diagonal equilibration** (`admm_ruiz_iter=10`): scales constraint rows/columns to unit ∞-norm before ADMM. Removes scale imbalance that stalls ADMM convergence on problems with mixed-scale constraints.
 

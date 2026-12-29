@@ -144,12 +144,73 @@ exact second-order information:
    \nabla^2_{xx} L(x, \lambda, p)
    = \nabla^2 f(x,p) + \sum_{i=1}^{n_g} \lambda_i\, \nabla^2 g_i(x,p)
 
-computed via ``jax.hessian``.  An inertia correction :math:`\tau I` is applied
-to guarantee positive definiteness before passing to the QP solver:
+computed in the autodiff mode set by ``ParametricNLPProblem.lagrangian_hessian``
+(forward-over-reverse by default, which is what ``jax.hessian`` does).  An
+inertia correction :math:`\tau I` is applied to guarantee positive definiteness
+before passing to the QP solver:
 
 .. math::
 
    \tau = \max(\delta_\text{min},\; -\lambda_\text{min}(H) + \delta)
+
+Derivative modes
+~~~~~~~~~~~~~~~~
+
+The solver differentiates the user's functions in three places, and each is
+configurable on :class:`~septal.jax.sqp.schema.ParametricNLPProblem`:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 44 28
+
+   * - Field
+     - Autodiff modes
+     - Callable
+   * - ``objective_gradient``
+     - ``"reverse"`` (default), ``"forward"``
+     - ``(x, p) -> (n,)``
+   * - ``constraint_jacobian``
+     - ``"forward"`` (default), ``"reverse"``
+     - ``(x, p) -> (n_g, n)``
+   * - ``lagrangian_hessian``
+     - ``"forward-over-reverse"`` (default), ``"forward-over-forward"``,
+       ``"reverse-over-reverse"``, ``"reverse-over-forward"``
+     - ``(x, lam, p) -> (n, n)``
+
+A callable is used as given and is never differentiated by the solver.  The
+Hessian field is consulted only when ``use_exact_hessian=True``; an autodiff
+Hessian mode differentiates the objective and constraints directly rather than
+a supplied gradient or Jacobian callable.
+
+The modes exist because a function may support only one of them.  A
+``jax.lax.while_loop`` cannot be reverse-differentiated; a ``jax.custom_vjp``
+function cannot be forward-differentiated.  For objectives and constraints
+that integrate a differential equation, the adjoint method of the solve decides
+what is available.  For ``diffrax.diffeqsolve`` (diffrax 0.7):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 22 22 22
+
+   * - diffrax adjoint
+     - ``objective_gradient``
+     - ``constraint_jacobian``
+     - exact ``lagrangian_hessian``
+   * - ``RecursiveCheckpointAdjoint`` (default)
+     - ``"reverse"``
+     - ``"reverse"``
+     - none — use BFGS
+   * - ``ForwardMode``
+     - ``"forward"``
+     - ``"forward"``
+     - ``"forward-over-forward"``
+   * - ``DirectAdjoint``
+     - any
+     - any
+     - any
+
+The library defaults (reverse gradient, forward Jacobian, forward-over-reverse
+Hessian) therefore work through a diffrax solve only with ``DirectAdjoint``.
 
 Ruiz equilibration
 ~~~~~~~~~~~~~~~~~~
