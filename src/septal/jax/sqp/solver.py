@@ -546,7 +546,14 @@ def make_sqp_step(
             )
         else:
             s = x_new - x
-            y = grad_lag_new - state.grad_lag
+            # Secant pair with ONE set of multipliers:
+            #     y = ∇L(x_new, λ_new) − ∇L(x, λ_new).
+            # state.grad_lag is ∇L(x, λ_old); using it would add
+            # J(x)ᵀ(λ_new − λ_old) to y, which is not curvature. On an
+            # equality-constrained problem that term dominates y for small
+            # steps and inflates H until the steps vanish.
+            grad_lag_old = grad_f + jac_g.T @ lam_used if n_g > 0 else grad_f
+            y = grad_lag_new - grad_lag_old
             H_new = bfgs_update(
                 state.hessian, s, y, cfg.bfgs_skip_tol, cfg.bfgs_max_cond
             )

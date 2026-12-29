@@ -1,5 +1,7 @@
 """Tests for septal.jax.sqp.solver."""
 
+import dataclasses
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -616,3 +618,48 @@ class TestStateToResult:
         result = state_to_result(state, problem)
         assert result.constraints is not None
         assert result.constraints.shape == (1,)
+
+
+# ---------------------------------------------------------------------------
+# BFGS secant pair
+# ---------------------------------------------------------------------------
+
+
+class TestBfgsSecantPair:
+    """The BFGS update must difference ∇L at ONE set of multipliers.
+
+    With ``y = ∇L(x_new, λ_new) − ∇L(x, λ_old)`` the multiplier change enters y
+    as ``J(x)ᵀ(λ_new − λ_old)``.  Near a solution with an active constraint
+    that term swamps the curvature, H grows, and the steps shrink to nothing
+    while the iterate is still not stationary.
+    """
+
+    @staticmethod
+    def _cubic():
+        """min Σ (x³ − ½)²  s.t.  x0³ + x1³ >= 1.5.  Active at x³ = 0.75."""
+        return ParametricNLPProblem(
+            objective=lambda x, p: jnp.sum((x**3 - 0.5) ** 2),
+            bounds=[jnp.full(2, 0.1), jnp.full(2, 3.0)],
+            n_decision=2,
+            n_params=0,
+            constraints=lambda x, p: jnp.sum(x**3).reshape(1),
+            constraint_lhs=jnp.array([1.5]),
+            constraint_rhs=jnp.array([jnp.inf]),
+        )
+
+    def test_bfgs_converges_with_an_active_constraint(self, cfg):
+        # Before the fix the filter mode ran out of iterations here with
+        # stationarity stuck near 8e-4 (300 iterations made no difference).
+        bfgs = dataclasses.replace(
+            cfg,
+            max_iter=60,
+            tol_stationarity=1e-7,
+            tol_feasibility=1e-7,
+            use_exact_hessian=False,
+        )
+        state = sqp_solve_single(
+            self._cubic(), jnp.array([1.5, 0.7]), jnp.zeros(0), bfgs
+        )
+        assert bool(state.converged)
+        assert int(state.iteration) < 30
+        np.testing.assert_allclose(state.x, 0.75 ** (1.0 / 3.0), atol=1e-6)

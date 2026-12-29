@@ -175,16 +175,11 @@ def circle_solution(p):
 
 
 CFG_EXACT = SQPConfig(max_iter=60, tol_stationarity=1e-7, tol_feasibility=1e-7)
-# BFGS runs use the merit line search.  Filter + BFGS stalls near stationarity
-# 1e-4 on some of these problems (the circle at p=2, the cubic below), and does
-# so identically with the default derivative modes, so it would say nothing
-# about the mode under test.
 CFG_BFGS = SQPConfig(
     max_iter=120,
     tol_stationarity=1e-7,
     tol_feasibility=1e-7,
     use_exact_hessian=False,
-    step_acceptance="merit",
 )
 X0 = jnp.array([0.5, 0.5])
 

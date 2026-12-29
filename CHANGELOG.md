@@ -22,6 +22,13 @@ All notable changes to this project are documented here. The format follows
   `regularised_lagrangian_hessian` and `kkt_residuals` accept the same choices as
   keyword arguments.
 
+### Fixed
+- BFGS (`use_exact_hessian=False`): the secant pair mixed multipliers,
+  `y = ∇L(x_new, λ_new) − ∇L(x, λ_old)`, so every change in the multipliers was
+  read as curvature. On constrained problems this inflated the Hessian
+  approximation until the steps vanished short of a KKT point. `y` now uses
+  `λ_new` at both points. Exact-Hessian solves are unaffected.
+
 ## [0.3.1] - 2026-11-26
 
 ### Added
