@@ -12,7 +12,7 @@ Two solver backends:
 
 | Backend | Entry point | AD mode | Use case |
 |---|---|---|---|
-| **JAX SQP** | `ParametricSQPFactory` / `sqp_solve_single` | `jax.grad` / `jax.hessian` | Batched parametric NLP — GPU/TPU, `vmap`-compatible |
+| **JAX SQP** | `ParametricSQPFactory` / `sqp_solve_single` | JAX autodiff, mode set per problem, or user callables | Batched parametric NLP — GPU/TPU, `vmap`-compatible |
 | **CasADi / IPOPT** | `SolverFactory` | `jvp` / `vjp` callbacks | General constrained NLP on CPU with IPOPT |
 
 ---
@@ -319,7 +319,7 @@ cfg = SQPConfig(use_exact_hessian=False)      # no second derivatives through th
 | `admm_polish` | `True` | OSQP-style active-set polishing |
 | `admm_polish_reg` | `1e-8` | KKT system regularisation for polishing |
 | `admm_polish_refine` | `3` | Iterative refinement steps in polishing |
-| `use_exact_hessian` | `False` | Use `jax.hessian` instead of BFGS |
+| `use_exact_hessian` | `True` | Exact Lagrangian Hessian instead of BFGS, differentiated as set by `ParametricNLPProblem.lagrangian_hessian` |
 | `hess_reg_delta` | `1e-4` | Minimum eigenvalue floor for inertia correction |
 | `hess_reg_min` | `1e-8` | Minimum regularisation shift |
 | `nonmonotone_window` | `5` | Non-monotone line search memory M (1 = standard Armijo) |
@@ -408,7 +408,7 @@ casadify(fn, n_d, n_out)          # auto-select: forward if n_out > n_d
 
 At iterate `(x_k, λ_k)`:
 
-1. **Evaluate** `f_k, ∇f_k, g_k, J_k` via `jax.value_and_grad` and `jax.jacfwd`
+1. **Evaluate** `f_k, ∇f_k, g_k, J_k` in the problem's derivative modes (default: reverse-mode gradient, forward-mode Jacobian; see [Derivative modes](#derivative-modes))
 2. **QP subproblem** — solve for step `d_k`:
    ```
    min  ½ dᵀ H_k d + ∇f_kᵀ d
@@ -419,7 +419,7 @@ At iterate `(x_k, λ_k)`:
 3. **Penalty update** — `ρ_k = max(‖λ_k‖_∞ + ε_ρ, ρ_{k-1})`
 4. **Line search** — Armijo backtracking on L1 merit `φ(x; ρ) = f + ρ‖c‖₁`
 5. **Primal update** — `x_{k+1} = x_k + α_k d_k`, `λ_{k+1} = λ_QP`
-6. **Hessian update** — damped BFGS (Powell 1978) or exact `∇²_xx L` via `jax.hessian`
+6. **Hessian update** — damped BFGS (Powell 1978) or exact `∇²_xx L` in the mode set by `lagrangian_hessian`
 7. **Convergence** — projected-gradient stationarity ≤ `tol_stationarity` **and** L∞ feasibility ≤ `tol_feasibility`
 
 ### Robustness features

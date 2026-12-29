@@ -1,7 +1,7 @@
 """
 Derivative providers for the SQP solver.
 
-The solver needs three derivatives of the user's functions:
+The solver needs three derivatives of the user's functions::
 
     ∇f(x, p)                 objective gradient          shape (n,)
     J_g(x, p)                constraint Jacobian         shape (n_g, n)

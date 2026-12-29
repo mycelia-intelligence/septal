@@ -6,7 +6,14 @@ The standard BFGS update is:
     H_{k+1} = H_k - (H_k s_k s_kᵀ H_k) / (s_kᵀ H_k s_k)
                   + (r_k r_kᵀ) / (s_kᵀ r_k)
 
-where s_k = x_{k+1} - x_k and r_k is the (possibly damped) curvature vector.
+where s_k = x_{k+1} - x_k and r_k is the (possibly damped) curvature vector,
+built from the secant vector
+
+    y_k = ∇_x L(x_{k+1}, λ_{k+1}) - ∇_x L(x_k, λ_{k+1})
+
+Both gradients use the same multipliers λ_{k+1}: differencing across two
+multiplier estimates would add J_kᵀ(λ_{k+1} - λ_k) to y_k, which is not
+curvature.
 
 Powell damping modifies y_k so that the updated Hessian remains positive
 definite, which is required for the QP subproblem to be convex:
@@ -62,7 +69,9 @@ def bfgs_update(
     s:
         Primal step ``x_{k+1} - x_k``, shape ``(n,)``.
     y:
-        Lagrangian gradient difference ``∇L_{k+1} - ∇L_k``, shape ``(n,)``.
+        Lagrangian gradient difference
+        ``∇L(x_{k+1}, λ_{k+1}) - ∇L(x_k, λ_{k+1})``, shape ``(n,)``.  Both
+        gradients must use the same multipliers.
     skip_tol:
         If ``sᵀs < skip_tol`` the update is skipped (step was numerically zero).
     max_cond:

@@ -27,9 +27,15 @@ At iterate :math:`(x_k, \lambda_k)` the solver performs:
 
 .. math::
 
-   f_k,\; \nabla f_k &= \texttt{jax.value\_and\_grad}(f)(x_k, p) \\
-   g_k               &= g(x_k, p) \\
-   J_k               &= \texttt{jax.jacfwd}(g)(x_k, p) \in \mathbb{R}^{n_g \times n}
+   f_k        &= f(x_k, p) \\
+   \nabla f_k &= \nabla_x f(x_k, p) \in \mathbb{R}^{n} \\
+   g_k        &= g(x_k, p) \\
+   J_k        &= \nabla_x g(x_k, p) \in \mathbb{R}^{n_g \times n}
+
+The derivatives are computed in the autodiff mode set on the problem, or by a
+user-supplied callable (see `Derivative modes`_).  The defaults are reverse mode
+for :math:`\nabla f_k` (``jax.value_and_grad``) and forward mode for
+:math:`J_k` (``jax.jacfwd``).
 
 **Step 2 — Solve the QP subproblem** for search direction :math:`d_k`:
 
@@ -76,7 +82,7 @@ derivative.
 
    s_k &= x_{k+1} - x_k \\
    y_k &= \nabla_x L(x_{k+1}, \lambda_{k+1}, p)
-          - \nabla_x L(x_k, \lambda_k, p) \\
+          - \nabla_x L(x_k, \lambda_{k+1}, p) \\
    \theta_k &=
      \begin{cases}
        1 & \text{if } s_k^\top y_k \ge 0.2\, s_k^\top H_k s_k \\
@@ -87,6 +93,11 @@ derivative.
    H_{k+1} &= H_k
      - \frac{H_k s_k s_k^\top H_k}{s_k^\top H_k s_k}
      + \frac{r_k r_k^\top}{s_k^\top r_k}
+
+Both gradients in :math:`y_k` use the new multipliers :math:`\lambda_{k+1}`.
+Differencing across two multiplier estimates would add
+:math:`J_k^\top(\lambda_{k+1} - \lambda_k)` to :math:`y_k`, which is not
+curvature and inflates :math:`H` on constrained problems.
 
 **Step 7 — Convergence check**
 
