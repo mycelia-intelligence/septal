@@ -32,6 +32,10 @@ The defaults (reverse gradient, forward Jacobian, forward-over-reverse Hessian)
 are the cheapest combination for an ordinary JAX function and are what the
 solver has always used.  A callable is used verbatim and is never
 differentiated by the solver.
+
+When a function does not support the chosen mode, JAX raises while the solver
+is being traced.  That error is re-raised unchanged in type, with a paragraph
+appended that names the field and mode that produced it.
 """
 
 from __future__ import annotations
@@ -92,6 +96,56 @@ def validate_mode(name: str, value: Any, modes: tuple[str, ...]) -> None:
     )
 
 
+_HINT_PREFIX = "septal:"
+
+_DERIVATIVE_NAMES: dict[str, str] = {
+    "objective_gradient": "the objective gradient",
+    "constraint_jacobian": "the constraint Jacobian",
+    "lagrangian_hessian": "the Lagrangian Hessian",
+}
+
+
+def _with_mode_hint(fn: Callable[..., Any], field: str, mode: str) -> Callable:
+    """Wrap an autodiff derivative so that a failure says where it came from.
+
+    JAX reports an unsupported mode from deep inside the user's function
+    ("Reverse-mode differentiation does not work for lax.while_loop ...") with
+    nothing to connect it to the problem field that selected the mode.  The
+    wrapper appends that to the message and re-raises the same exception, so
+    its type and original text are unchanged.
+
+    Parameters
+    ----------
+    fn:
+        The derivative function built by ``jax.grad`` / ``jacfwd`` / ``jacrev``.
+    field:
+        The :class:`~septal.jax.sqp.schema.ParametricNLPProblem` field that
+        selected the mode.
+    mode:
+        The mode string.
+    """
+    remedy = f"set ParametricNLPProblem.{field} to another mode or to a callable"
+    if field == "lagrangian_hessian":
+        remedy += ", or set SQPConfig(use_exact_hessian=False) to use BFGS"
+    hint = (
+        f"{_HINT_PREFIX} raised while computing {_DERIVATIVE_NAMES[field]} with "
+        f"{field}={mode!r}. If the function being differentiated does not "
+        f"support that autodiff mode, {remedy}. "
+        "See septal.jax.sqp.derivatives."
+    )
+
+    def hinted(*args: Any) -> Any:
+        try:
+            return fn(*args)
+        except Exception as exc:
+            first = exc.args[0] if exc.args else None
+            if isinstance(first, str) and _HINT_PREFIX not in first:
+                exc.args = (f"{first}\n\n{hint}", *exc.args[1:])
+            raise
+
+    return hinted
+
+
 def gradient_fn(
     objective: Callable,
     mode: str | Callable = DEFAULT_GRADIENT,
@@ -109,9 +163,8 @@ def gradient_fn(
     if callable(mode):
         return mode
     validate_mode("objective_gradient", mode, GRADIENT_MODES)
-    if mode == "forward":
-        return jax.jacfwd(objective)  # type: ignore[no-any-return]
-    return jax.grad(objective)  # type: ignore[no-any-return]
+    grad = jax.jacfwd(objective) if mode == "forward" else jax.grad(objective)
+    return _with_mode_hint(grad, "objective_gradient", mode)
 
 
 def value_and_gradient_fn(
@@ -125,7 +178,9 @@ def value_and_gradient_fn(
     separate evaluation of *objective*.
     """
     if mode == "reverse":
-        return jax.value_and_grad(objective)  # type: ignore[no-any-return]
+        return _with_mode_hint(
+            jax.value_and_grad(objective), "objective_gradient", "reverse"
+        )
     grad = gradient_fn(objective, mode)
 
     def _value_and_grad(
@@ -154,9 +209,8 @@ def jacobian_fn(
     if callable(mode):
         return mode
     validate_mode("constraint_jacobian", mode, JACOBIAN_MODES)
-    if mode == "reverse":
-        return jax.jacrev(constraints)  # type: ignore[no-any-return]
-    return jax.jacfwd(constraints)  # type: ignore[no-any-return]
+    jac = jax.jacrev(constraints) if mode == "reverse" else jax.jacfwd(constraints)
+    return _with_mode_hint(jac, "constraint_jacobian", mode)
 
 
 def hessian_fn(
@@ -203,4 +257,4 @@ def hessian_fn(
 
         return outer(inner(lagrangian))(x)  # type: ignore[no-any-return]
 
-    return _hessian
+    return _with_mode_hint(_hessian, "lagrangian_hessian", mode)

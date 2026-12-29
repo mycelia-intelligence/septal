@@ -451,3 +451,60 @@ class TestReverseOnlyFunctions:
         assert bool(jnp.all(states.converged))
         expected = jax.vmap(circle_solution)(ps[:, 0])
         np.testing.assert_allclose(states.x, expected, atol=1e-5)
+
+
+# ---------------------------------------------------------------------------
+# A failing autodiff mode says which field and mode failed
+# ---------------------------------------------------------------------------
+
+
+class TestModeFailureHints:
+    """JAX's own error is kept, with the field and mode appended to it."""
+
+    P_FWD = jnp.array([0.5, 0.5])
+    X0_FWD = jnp.array([1.5, 0.7])
+
+    def test_gradient_failure_names_the_field_and_mode(self):
+        prob = forward_only_problem()
+        with pytest.raises(ValueError, match="Reverse-mode differentiation") as exc:
+            sqp_solve_single(prob, self.X0_FWD, self.P_FWD, CFG_EXACT)
+        assert "objective_gradient='reverse'" in str(exc.value)
+
+    def test_jacobian_failure_names_the_field_and_mode(self):
+        prob = reverse_only_problem()
+        with pytest.raises(TypeError, match="forward-mode") as exc:
+            sqp_solve_single(prob, X0, jnp.array([1.0]), CFG_BFGS)
+        assert "constraint_jacobian='forward'" in str(exc.value)
+
+    def test_hessian_failure_points_at_the_mode_and_at_bfgs(self):
+        # Gradient and Jacobian are set correctly for a forward-only function,
+        # but use_exact_hessian defaults to True and the default Hessian mode,
+        # forward-over-reverse, has a reverse pass inside it.
+        prob = forward_only_problem(
+            objective_gradient="forward", constraint_jacobian="forward"
+        )
+        with pytest.raises(ValueError, match="Reverse-mode differentiation") as exc:
+            sqp_solve_single(prob, self.X0_FWD, self.P_FWD, CFG_EXACT)
+        message = str(exc.value)
+        assert "lagrangian_hessian='forward-over-reverse'" in message
+        assert "use_exact_hessian=False" in message
+
+    def test_only_the_hessian_hint_mentions_bfgs(self):
+        with pytest.raises(ValueError) as exc:
+            gradient_fn(forward_only_problem().objective, "reverse")(
+                self.X0_FWD, self.P_FWD
+            )
+        assert "use_exact_hessian" not in str(exc.value)
+
+    def test_the_hint_is_appended_once(self):
+        prob = forward_only_problem()
+        with pytest.raises(ValueError) as exc:
+            value_and_gradient_fn(prob.objective, "reverse")(self.X0_FWD, self.P_FWD)
+        assert str(exc.value).count("septal:") == 1
+
+    def test_an_error_from_the_function_itself_keeps_its_type(self):
+        def broken(x, p):
+            raise KeyError("missing")
+
+        with pytest.raises(KeyError):
+            gradient_fn(broken, "reverse")(X, P)
