@@ -29,6 +29,11 @@ import jax.numpy as jnp
 
 from septal.casadax.schema import NLPProblem
 from septal.casadax.utilities import generate_initial_guess
+from septal.jax.sqp.derivatives import (
+    DEFAULT_GRADIENT,
+    DEFAULT_HESSIAN,
+    DEFAULT_JACOBIAN,
+)
 from septal.jax.sqp.schema import ParametricNLPProblem, SQPConfig, SQPResult
 from septal.jax.sqp.solver import (
     batch_state_to_result,
@@ -193,6 +198,10 @@ class ParametricSQPFactory:
         problem: NLPProblem,
         n_params: int,
         cfg: SQPConfig | None = None,
+        *,
+        objective_gradient: str | Callable = DEFAULT_GRADIENT,
+        constraint_jacobian: str | Callable = DEFAULT_JACOBIAN,
+        lagrangian_hessian: str | Callable = DEFAULT_HESSIAN,
     ) -> ParametricSQPFactory:
         """Construct from an existing :class:`~septal.casadax.schema.NLPProblem`.
 
@@ -209,6 +218,10 @@ class ParametricSQPFactory:
             Dimension of the parameter vector.
         cfg:
             SQP configuration.
+        objective_gradient, constraint_jacobian, lagrangian_hessian:
+            How the derivatives are obtained: an autodiff mode or a callable.
+            Passed to :class:`~septal.jax.sqp.schema.ParametricNLPProblem`,
+            which documents them; the defaults are the same.
 
         Returns
         -------
@@ -226,5 +239,8 @@ class ParametricSQPFactory:
             constraints=problem.constraints,
             constraint_lhs=problem.constraint_lhs,
             constraint_rhs=problem.constraint_rhs,
+            objective_gradient=objective_gradient,
+            constraint_jacobian=constraint_jacobian,
+            lagrangian_hessian=lagrangian_hessian,
         )
         return cls(param_problem, cfg)

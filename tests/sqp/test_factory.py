@@ -217,3 +217,48 @@ class TestFromNLPProblem:
         result = factory.solve(jnp.full(2, 0.5), jnp.zeros(2))
         assert result.success
         assert float(result.objective) == pytest.approx(0.0, abs=1e-3)
+
+    def test_derivative_choices_are_passed_through(self, cfg):
+        def f(x, p):
+            return jnp.sum(x**2)
+
+        def grad_f(x, p):
+            return 2.0 * x
+
+        nlp = NLPProblem(
+            objective=f,
+            bounds=[jnp.full(2, -1.0), jnp.full(2, 1.0)],
+        )
+        factory = ParametricSQPFactory.from_nlp_problem(
+            nlp,
+            n_params=2,
+            cfg=cfg,
+            objective_gradient=grad_f,
+            constraint_jacobian="reverse",
+            lagrangian_hessian="forward-over-forward",
+        )
+        assert factory.problem.objective_gradient is grad_f
+        assert factory.problem.constraint_jacobian == "reverse"
+        assert factory.problem.lagrangian_hessian == "forward-over-forward"
+        result = factory.solve(jnp.full(2, 0.5), jnp.zeros(2))
+        assert result.success
+
+    def test_derivative_choices_default_to_the_problem_defaults(self, cfg):
+        nlp = NLPProblem(
+            objective=lambda x, p: jnp.sum(x**2),
+            bounds=[jnp.full(2, -1.0), jnp.full(2, 1.0)],
+        )
+        factory = ParametricSQPFactory.from_nlp_problem(nlp, n_params=2, cfg=cfg)
+        assert factory.problem.objective_gradient == "reverse"
+        assert factory.problem.constraint_jacobian == "forward"
+        assert factory.problem.lagrangian_hessian == "forward-over-reverse"
+
+    def test_unknown_derivative_mode_is_rejected(self, cfg):
+        nlp = NLPProblem(
+            objective=lambda x, p: jnp.sum(x**2),
+            bounds=[jnp.full(2, -1.0), jnp.full(2, 1.0)],
+        )
+        with pytest.raises(ValueError, match="constraint_jacobian"):
+            ParametricSQPFactory.from_nlp_problem(
+                nlp, n_params=2, cfg=cfg, constraint_jacobian="fwd"
+            )
