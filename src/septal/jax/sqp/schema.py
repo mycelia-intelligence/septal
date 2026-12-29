@@ -19,6 +19,16 @@ from typing import Any, NamedTuple
 
 import jax.numpy as jnp
 
+from septal.jax.sqp.derivatives import (
+    DEFAULT_GRADIENT,
+    DEFAULT_HESSIAN,
+    DEFAULT_JACOBIAN,
+    GRADIENT_MODES,
+    HESSIAN_MODES,
+    JACOBIAN_MODES,
+    validate_mode,
+)
+
 # ---------------------------------------------------------------------------
 # Problem definition
 # ---------------------------------------------------------------------------
@@ -50,6 +60,27 @@ class ParametricNLPProblem:
     n_constraints:
         Number of general constraints.  Inferred from *constraint_lhs* /
         *constraint_rhs* if not supplied.
+    objective_gradient:
+        How ``∇f(x, p)`` is obtained: ``"reverse"`` (default, ``jax.grad``),
+        ``"forward"`` (``jax.jacfwd``), or a callable ``(x, p) -> (n,)``.
+    constraint_jacobian:
+        How ``J_g(x, p)`` is obtained: ``"forward"`` (default, ``jax.jacfwd``),
+        ``"reverse"`` (``jax.jacrev``), or a callable ``(x, p) -> (n_g, n)``.
+    lagrangian_hessian:
+        How ``∇²_xx L(x, λ, p)`` is obtained when
+        ``SQPConfig.use_exact_hessian=True``: ``"forward-over-reverse"``
+        (default, what ``jax.hessian`` does), ``"forward-over-forward"``,
+        ``"reverse-over-reverse"``, ``"reverse-over-forward"``, or a callable
+        ``(x, lam, p) -> (n, n)``.  Ignored by the BFGS path.
+
+    Notes
+    -----
+    The three derivative fields exist because not every function supports
+    every autodiff mode — a ``lax.while_loop`` has no reverse mode, a
+    ``custom_vjp`` function has no forward mode, and a differential-equation
+    solve supports whatever its adjoint method does.  See
+    :mod:`septal.jax.sqp.derivatives` for the pairing with diffrax adjoints.
+    A callable is used as given and is never differentiated by the solver.
     """
 
     objective: Callable
@@ -60,8 +91,14 @@ class ParametricNLPProblem:
     constraint_lhs: Any | None = None
     constraint_rhs: Any | None = None
     n_constraints: int | None = None
+    objective_gradient: str | Callable = DEFAULT_GRADIENT
+    constraint_jacobian: str | Callable = DEFAULT_JACOBIAN
+    lagrangian_hessian: str | Callable = DEFAULT_HESSIAN
 
     def __post_init__(self) -> None:
+        validate_mode("objective_gradient", self.objective_gradient, GRADIENT_MODES)
+        validate_mode("constraint_jacobian", self.constraint_jacobian, JACOBIAN_MODES)
+        validate_mode("lagrangian_hessian", self.lagrangian_hessian, HESSIAN_MODES)
         if self.n_constraints is None:
             if self.constraint_lhs is not None:
                 self.n_constraints = len(jnp.asarray(self.constraint_lhs).reshape(-1))
@@ -181,11 +218,12 @@ class SQPConfig:
     # penalty when the iterate is already
     # feasible, preventing penalty blow-up
     # at feasible non-optimal points.
-    use_exact_hessian: bool = True  # Use exact Lagrangian Hessian via
-    # jax.hessian instead of BFGS.  More
-    # accurate on curved constraint manifolds
-    # (e.g. hs006, hs039) but costs O(n²)
-    # AD passes per iteration.
+    use_exact_hessian: bool = True  # Use the exact Lagrangian Hessian instead
+    # of BFGS.  More accurate on curved
+    # constraint manifolds (e.g. hs006, hs039)
+    # but costs O(n²) AD passes per iteration.
+    # How it is differentiated is set by
+    # ParametricNLPProblem.lagrangian_hessian.
 
     # ── Non-convex robustness ────────────────────────────────────────────────
 

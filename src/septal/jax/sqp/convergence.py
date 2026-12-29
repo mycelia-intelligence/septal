@@ -23,9 +23,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-import jax
 import jax.numpy as jnp
 
+from septal.jax.sqp.derivatives import (
+    DEFAULT_GRADIENT,
+    DEFAULT_JACOBIAN,
+    gradient_fn,
+    jacobian_fn,
+)
 from septal.jax.sqp.schema import SQPConfig
 
 
@@ -40,6 +45,9 @@ def kkt_residuals(
     n_g: int,
     lb: jnp.ndarray | None = None,
     ub: jnp.ndarray | None = None,
+    *,
+    gradient: str | Callable = DEFAULT_GRADIENT,
+    jacobian: str | Callable = DEFAULT_JACOBIAN,
 ) -> tuple[jnp.ndarray, jnp.ndarray]:
     """Compute KKT stationarity and primal feasibility residuals.
 
@@ -64,6 +72,12 @@ def kkt_residuals(
         stationarity metric uses the projected-gradient residual
         ``‖proj_{[lb,ub]}(x - ∇_xL) - x‖_∞`` which correctly handles active
         box constraints.  Pass ``None`` to fall back to ``‖∇_xL‖_∞``.
+    gradient:
+        Objective-gradient mode (``"reverse"`` or ``"forward"``) or a callable
+        ``(x, p) -> (n,)``.
+    jacobian:
+        Constraint-Jacobian mode (``"forward"`` or ``"reverse"``) or a callable
+        ``(x, p) -> (n_g, n)``.
 
     Returns
     -------
@@ -72,11 +86,11 @@ def kkt_residuals(
     feasibility : jnp.ndarray
         Scalar constraint violation in the L∞ norm.
     """
-    grad_f = jax.grad(objective)(x, p)
+    grad_f = gradient_fn(objective, gradient)(x, p)
 
     if n_g > 0 and constraints is not None:
         g_val = constraints(x, p).reshape(n_g)
-        jac_g = jax.jacfwd(constraints)(x, p).reshape(n_g, x.shape[0])
+        jac_g = jacobian_fn(constraints, jacobian)(x, p).reshape(n_g, x.shape[0])
         grad_lag = grad_f + jac_g.T @ lam
 
         rhs = jnp.asarray(constraint_rhs).reshape(n_g)

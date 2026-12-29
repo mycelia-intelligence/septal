@@ -33,8 +33,16 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-import jax
 import jax.numpy as jnp
+
+from septal.jax.sqp.derivatives import (
+    DEFAULT_GRADIENT,
+    DEFAULT_HESSIAN,
+    DEFAULT_JACOBIAN,
+    gradient_fn,
+    hessian_fn,
+    jacobian_fn,
+)
 
 
 def bfgs_update(
@@ -108,17 +116,19 @@ def regularised_lagrangian_hessian(
     n_g: int,
     hess_reg_delta: float = 1e-4,
     hess_reg_min: float = 1e-8,
+    *,
+    hessian: str | Callable = DEFAULT_HESSIAN,
 ) -> jnp.ndarray:
     """Exact Lagrangian Hessian with adaptive PD regularisation.
 
-    Computes ``∇²_xx L(x, λ, p)`` via ``jax.hessian`` then applies an
-    additive shift ``tau * I`` to ensure all eigenvalues are at least
+    Computes ``∇²_xx L(x, λ, p)`` (see :func:`lagrangian_hessian`) then applies
+    an additive shift ``tau * I`` to ensure all eigenvalues are at least
     ``hess_reg_delta``.  This guarantees the QP subproblem receives a
     positive-definite Hessian regardless of the iterate's non-convexity.
 
     Parameters
     ----------
-    x, lam, p, objective, constraints, n_g:
+    x, lam, p, objective, constraints, n_g, hessian:
         See :func:`lagrangian_hessian`.
     hess_reg_delta:
         Target minimum eigenvalue.  Shift is applied only when the
@@ -133,7 +143,7 @@ def regularised_lagrangian_hessian(
     jnp.ndarray, shape ``(n, n)``
         Symmetrised, PD-regularised Lagrangian Hessian.
     """
-    H = lagrangian_hessian(x, lam, p, objective, constraints, n_g)
+    H = lagrangian_hessian(x, lam, p, objective, constraints, n_g, hessian=hessian)
     H = 0.5 * (H + H.T)  # symmetrise against AD drift
     eigs = jnp.linalg.eigvalsh(H)  # ascending order, O(n³)
     lam_min = eigs[0]
@@ -151,8 +161,10 @@ def lagrangian_hessian(
     objective: Callable,
     constraints: Callable | None,
     n_g: int,
+    *,
+    hessian: str | Callable = DEFAULT_HESSIAN,
 ) -> jnp.ndarray:
-    """Compute the exact Lagrangian Hessian ∇²_xx L(x, λ, p) via ``jax.hessian``.
+    """Compute the exact Lagrangian Hessian ∇²_xx L(x, λ, p).
 
     Parameters
     ----------
@@ -168,21 +180,18 @@ def lagrangian_hessian(
         JAX callable ``g(x, p) -> (n_g,)`` or ``None``.
     n_g:
         Number of general constraints.
+    hessian:
+        Autodiff mode (one of
+        :data:`~septal.jax.sqp.derivatives.HESSIAN_MODES`; the default
+        ``"forward-over-reverse"`` is what ``jax.hessian`` does) or a callable
+        ``(x, lam, p) -> (n, n)``.
 
     Returns
     -------
     jnp.ndarray, shape ``(n, n)``
         ``∇²f(x, p) + Σᵢ λᵢ ∇²gᵢ(x, p)``.
     """
-
-    def lagrangian(x_: jnp.ndarray) -> jnp.ndarray:
-        f = objective(x_, p)
-        if n_g > 0 and constraints is not None:
-            g = constraints(x_, p)
-            return f + lam @ g  # type: ignore[no-any-return]
-        return f  # type: ignore[no-any-return]
-
-    return jax.hessian(lagrangian)(x)  # type: ignore[no-any-return]
+    return hessian_fn(objective, constraints, n_g, hessian)(x, lam, p)
 
 
 def lagrangian_grad(
@@ -192,6 +201,9 @@ def lagrangian_grad(
     objective: Callable,
     constraints: Callable | None,
     n_g: int,
+    *,
+    gradient: str | Callable = DEFAULT_GRADIENT,
+    jacobian: str | Callable = DEFAULT_JACOBIAN,
 ) -> jnp.ndarray:
     """Compute the Lagrangian gradient ∇_x L(x, λ, p).
 
@@ -209,14 +221,20 @@ def lagrangian_grad(
         JAX callable ``g(x, p) -> (n_g,)`` or ``None``.
     n_g:
         Number of general constraints.
+    gradient:
+        Objective-gradient mode (``"reverse"`` or ``"forward"``) or a callable
+        ``(x, p) -> (n,)``.
+    jacobian:
+        Constraint-Jacobian mode (``"forward"`` or ``"reverse"``) or a callable
+        ``(x, p) -> (n_g, n)``.
 
     Returns
     -------
     jnp.ndarray, shape ``(n,)``
         ``∇f(x, p) + J_g(x, p)ᵀ λ``.
     """
-    grad_f = jax.grad(objective)(x, p)
+    grad_f = gradient_fn(objective, gradient)(x, p)
     if n_g > 0 and constraints is not None:
-        jac_g = jax.jacfwd(constraints)(x, p)  # (n_g, n)
+        jac_g = jacobian_fn(constraints, jacobian)(x, p)  # (n_g, n)
         return grad_f + jac_g.T @ lam  # type: ignore[no-any-return]
     return grad_f  # type: ignore[no-any-return]
