@@ -50,6 +50,9 @@ dev = [
     "ruff>=0.11,<0.12",
     "mypy<1.15",
     "black>=22,<23",
+    # Only for tests/sqp/test_diffrax_adjoints.py, which checks the documented
+    # pairing of derivative modes with diffrax adjoints.  Not a runtime dependency.
+    "diffrax>=0.7",
 ]
 docs = [
     "sphinx>=7",

@@ -22,7 +22,7 @@ pure-JAX batched SQP solver and optional CasADi/IPOPT integration.
      - Use case
    * - **JAX SQP**
      - :class:`~septal.jax.sqp.factory.ParametricSQPFactory`
-     - ``jax.grad`` / ``jax.hessian``
+     - JAX autodiff, mode set per problem, or user callables
      - Batched parametric NLP — GPU/TPU, ``vmap``-compatible
    * - **CasADi / IPOPT**
      - :class:`~septal.casadax.factory.SolverFactory`

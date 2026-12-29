@@ -26,6 +26,15 @@ from septal.jax.sqp.convergence import (
     is_converged,
     kkt_residuals,
 )
+from septal.jax.sqp.derivatives import (
+    GRADIENT_MODES,
+    HESSIAN_MODES,
+    JACOBIAN_MODES,
+    gradient_fn,
+    hessian_fn,
+    jacobian_fn,
+    value_and_gradient_fn,
+)
 from septal.jax.sqp.factory import ParametricSQPFactory
 from septal.jax.sqp.filter import (
     augment_filter,
@@ -78,6 +87,14 @@ __all__ = [
     # Hessian
     "bfgs_update",
     "lagrangian_grad",
+    # Derivative providers (autodiff mode or user callable)
+    "GRADIENT_MODES",
+    "JACOBIAN_MODES",
+    "HESSIAN_MODES",
+    "gradient_fn",
+    "value_and_gradient_fn",
+    "jacobian_fn",
+    "hessian_fn",
     # Filter (Wächter & Biegler 2005)
     "filter_acceptable",
     "augment_filter",

@@ -29,6 +29,7 @@ from scipy.stats import qmc
 
 from septal.jax.sqp._cond import batch_aware_cond
 from septal.jax.sqp.convergence import complementarity_residual, is_converged
+from septal.jax.sqp.derivatives import gradient_fn, jacobian_fn, value_and_gradient_fn
 from septal.jax.sqp.filter import (
     _eval_trial,
     augment_filter,
@@ -94,7 +95,16 @@ def init_sqp_state(
     f0 = jnp.asarray(problem.objective(x0, p)).reshape(())
     lam0 = jnp.zeros(n_g, dtype=jnp.float64)
     H0 = cfg.bfgs_init_scale * jnp.eye(n, dtype=jnp.float64)
-    gl0 = lagrangian_grad(x0, lam0, p, problem.objective, problem.constraints, n_g)
+    gl0 = lagrangian_grad(
+        x0,
+        lam0,
+        p,
+        problem.objective,
+        problem.constraints,
+        n_g,
+        gradient=problem.objective_gradient,
+        jacobian=problem.constraint_jacobian,
+    )
 
     lhs = (
         jnp.asarray(problem.constraint_lhs, dtype=jnp.float64).reshape(n_g)
@@ -119,7 +129,9 @@ def init_sqp_state(
     ub_arr = jnp.asarray(problem.ub, dtype=jnp.float64).reshape(n)
 
     # Projected-gradient stationarity (dual-free at k=0 since lam0=0).
-    grad_f0 = jax.grad(problem.objective)(x0, p)
+    grad_f0 = jnp.reshape(
+        gradient_fn(problem.objective, problem.objective_gradient)(x0, p), (n,)
+    )
     stat0 = jnp.max(jnp.abs(jnp.clip(x0 - grad_f0, lb_arr, ub_arr) - x0))
 
     # Initial feasibility
@@ -196,18 +208,28 @@ def make_sqp_step(
         else jnp.zeros(0, dtype=jnp.float64)
     )
 
+    # Derivative providers, resolved once from the problem's modes/callables.
+    value_and_grad_f = value_and_gradient_fn(
+        problem.objective, problem.objective_gradient
+    )
+    jac_g_fn = (
+        jacobian_fn(problem.constraints, problem.constraint_jacobian)
+        if problem.constraints is not None
+        else None
+    )
+
     def _do_step(state: SQPState) -> SQPState:
         x = state.x
         p = state.params_p
 
         # 1. Gradients and constraint evaluation
-        f_val, grad_f = jax.value_and_grad(problem.objective)(x, p)
+        f_val, grad_f = value_and_grad_f(x, p)
         f_val = jnp.asarray(f_val).reshape(())
-        grad_f = grad_f.reshape(n)
+        grad_f = jnp.reshape(grad_f, (n,))
 
-        if n_g > 0 and problem.constraints is not None:
+        if n_g > 0 and problem.constraints is not None and jac_g_fn is not None:
             g_val = problem.constraints(x, p).reshape(n_g)
-            jac_g = jax.jacfwd(problem.constraints)(x, p).reshape(n_g, n)
+            jac_g = jnp.reshape(jac_g_fn(x, p), (n_g, n))
         else:
             g_val = jnp.zeros(0, dtype=jnp.float64)
             jac_g = jnp.zeros((0, n), dtype=jnp.float64)
@@ -499,10 +521,18 @@ def make_sqp_step(
 
         # 7. Lagrangian gradient at new iterate (for BFGS and stationarity)
         grad_lag_new = lagrangian_grad(
-            x_new, lam_used, p, problem.objective, problem.constraints, n_g
+            x_new,
+            lam_used,
+            p,
+            problem.objective,
+            problem.constraints,
+            n_g,
+            gradient=problem.objective_gradient,
+            jacobian=problem.constraint_jacobian,
         )
 
-        # 8. Hessian update: exact Lagrangian Hessian (jax.hessian) or damped BFGS.
+        # 8. Hessian update: exact Lagrangian Hessian (differentiated as set by
+        #    problem.lagrangian_hessian) or damped BFGS.
         #    Exact path: regularise to PD via eigenvalue shift (inertia correction).
         if cfg.use_exact_hessian:
             H_new = regularised_lagrangian_hessian(
@@ -514,10 +544,18 @@ def make_sqp_step(
                 n_g,
                 cfg.hess_reg_delta,
                 cfg.hess_reg_min,
+                hessian=problem.lagrangian_hessian,
             )
         else:
             s = x_new - x
-            y = grad_lag_new - state.grad_lag
+            # Secant pair with ONE set of multipliers:
+            #     y = ∇L(x_new, λ_new) − ∇L(x, λ_new).
+            # state.grad_lag is ∇L(x, λ_old); using it would add
+            # J(x)ᵀ(λ_new − λ_old) to y, which is not curvature. On an
+            # equality-constrained problem that term dominates y for small
+            # steps and inflates H until the steps vanish.
+            grad_lag_old = grad_f + jac_g.T @ lam_used if n_g > 0 else grad_f
+            y = grad_lag_new - grad_lag_old
             H_new = bfgs_update(
                 state.hessian, s, y, cfg.bfgs_skip_tol, cfg.bfgs_max_cond
             )
@@ -600,7 +638,14 @@ def make_sqp_step(
         grad_lag_final = jnp.where(
             do_reset,
             lagrangian_grad(
-                x_new, lam_final, p, problem.objective, problem.constraints, n_g
+                x_new,
+                lam_final,
+                p,
+                problem.objective,
+                problem.constraints,
+                n_g,
+                gradient=problem.objective_gradient,
+                jacobian=problem.constraint_jacobian,
             ),
             grad_lag_new,
         )

@@ -27,9 +27,15 @@ At iterate :math:`(x_k, \lambda_k)` the solver performs:
 
 .. math::
 
-   f_k,\; \nabla f_k &= \texttt{jax.value\_and\_grad}(f)(x_k, p) \\
-   g_k               &= g(x_k, p) \\
-   J_k               &= \texttt{jax.jacfwd}(g)(x_k, p) \in \mathbb{R}^{n_g \times n}
+   f_k        &= f(x_k, p) \\
+   \nabla f_k &= \nabla_x f(x_k, p) \in \mathbb{R}^{n} \\
+   g_k        &= g(x_k, p) \\
+   J_k        &= \nabla_x g(x_k, p) \in \mathbb{R}^{n_g \times n}
+
+The derivatives are computed in the autodiff mode set on the problem, or by a
+user-supplied callable (see `Derivative modes`_).  The defaults are reverse mode
+for :math:`\nabla f_k` (``jax.value_and_grad``) and forward mode for
+:math:`J_k` (``jax.jacfwd``).
 
 **Step 2 — Solve the QP subproblem** for search direction :math:`d_k`:
 
@@ -76,7 +82,7 @@ derivative.
 
    s_k &= x_{k+1} - x_k \\
    y_k &= \nabla_x L(x_{k+1}, \lambda_{k+1}, p)
-          - \nabla_x L(x_k, \lambda_k, p) \\
+          - \nabla_x L(x_k, \lambda_{k+1}, p) \\
    \theta_k &=
      \begin{cases}
        1 & \text{if } s_k^\top y_k \ge 0.2\, s_k^\top H_k s_k \\
@@ -87,6 +93,11 @@ derivative.
    H_{k+1} &= H_k
      - \frac{H_k s_k s_k^\top H_k}{s_k^\top H_k s_k}
      + \frac{r_k r_k^\top}{s_k^\top r_k}
+
+Both gradients in :math:`y_k` use the new multipliers :math:`\lambda_{k+1}`.
+Differencing across two multiplier estimates would add
+:math:`J_k^\top(\lambda_{k+1} - \lambda_k)` to :math:`y_k`, which is not
+curvature and inflates :math:`H` on constrained problems.
 
 **Step 7 — Convergence check**
 
@@ -144,12 +155,80 @@ exact second-order information:
    \nabla^2_{xx} L(x, \lambda, p)
    = \nabla^2 f(x,p) + \sum_{i=1}^{n_g} \lambda_i\, \nabla^2 g_i(x,p)
 
-computed via ``jax.hessian``.  An inertia correction :math:`\tau I` is applied
-to guarantee positive definiteness before passing to the QP solver:
+computed in the autodiff mode set by ``ParametricNLPProblem.lagrangian_hessian``
+(forward-over-reverse by default, which is what ``jax.hessian`` does).  An
+inertia correction :math:`\tau I` is applied to guarantee positive definiteness
+before passing to the QP solver:
 
 .. math::
 
    \tau = \max(\delta_\text{min},\; -\lambda_\text{min}(H) + \delta)
+
+Derivative modes
+~~~~~~~~~~~~~~~~
+
+The solver differentiates the user's functions in three places, and each is
+configurable on :class:`~septal.jax.sqp.schema.ParametricNLPProblem`:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 44 28
+
+   * - Field
+     - Autodiff modes
+     - Callable
+   * - ``objective_gradient``
+     - ``"reverse"`` (default), ``"forward"``
+     - ``(x, p) -> (n,)``
+   * - ``constraint_jacobian``
+     - ``"forward"`` (default), ``"reverse"``
+     - ``(x, p) -> (n_g, n)``
+   * - ``lagrangian_hessian``
+     - ``"forward-over-reverse"`` (default), ``"forward-over-forward"``,
+       ``"reverse-over-reverse"``, ``"reverse-over-forward"``
+     - ``(x, lam, p) -> (n, n)``
+
+A callable is used as given and is never differentiated by the solver.  The
+Hessian field is consulted only when ``use_exact_hessian=True``; an autodiff
+Hessian mode differentiates the objective and constraints directly rather than
+a supplied gradient or Jacobian callable.
+
+The modes exist because a function may support only one of them.  A
+``jax.lax.while_loop`` cannot be reverse-differentiated; a ``jax.custom_vjp``
+function cannot be forward-differentiated.  For objectives and constraints
+that integrate a differential equation, the adjoint method of the solve decides
+what is available.  For ``diffrax.diffeqsolve`` (diffrax 0.7):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 22 22 22
+
+   * - diffrax adjoint
+     - ``objective_gradient``
+     - ``constraint_jacobian``
+     - exact ``lagrangian_hessian``
+   * - ``RecursiveCheckpointAdjoint`` (default)
+     - ``"reverse"``
+     - ``"reverse"``
+     - none — use BFGS
+   * - ``ForwardMode``
+     - ``"forward"``
+     - ``"forward"``
+     - ``"forward-over-forward"``
+   * - ``DirectAdjoint``
+     - any
+     - any
+     - any
+
+The library defaults (reverse gradient, forward Jacobian, forward-over-reverse
+Hessian) therefore work through a diffrax solve only with ``DirectAdjoint``.
+The table is checked by ``tests/sqp/test_diffrax_adjoints.py``.
+
+``use_exact_hessian`` defaults to ``True``, so setting the gradient and
+Jacobian modes is not enough when no Hessian mode is available: also set
+``SQPConfig(use_exact_hessian=False)``.  When a mode fails, JAX's error is
+re-raised with a paragraph appended that names the field and mode that produced
+it and what to change.
 
 Ruiz equilibration
 ~~~~~~~~~~~~~~~~~~

@@ -4,6 +4,51 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Configurable derivatives on `ParametricNLPProblem`: `objective_gradient`
+  (`"reverse"` | `"forward"` | callable), `constraint_jacobian` (`"forward"` |
+  `"reverse"` | callable) and `lagrangian_hessian` (`"forward-over-reverse"` |
+  `"forward-over-forward"` | `"reverse-over-reverse"` | `"reverse-over-forward"` |
+  callable). The defaults are the modes the solver has always used, so existing
+  problems are unaffected. A callable is used as given and never differentiated.
+  This makes the solver usable on functions that support only one autodiff mode,
+  notably objectives and constraints that integrate an ODE: with diffrax's default
+  adjoint use reverse-mode gradient and Jacobian with BFGS; with `ForwardMode` use
+  forward modes and a forward-over-forward exact Hessian.
+- `septal.jax.sqp.derivatives` with `gradient_fn`, `value_and_gradient_fn`,
+  `jacobian_fn` and `hessian_fn`; `lagrangian_grad`, `lagrangian_hessian`,
+  `regularised_lagrangian_hessian` and `kkt_residuals` accept the same choices as
+  keyword arguments.
+- `ParametricSQPFactory.from_nlp_problem` takes `objective_gradient`,
+  `constraint_jacobian` and `lagrangian_hessian` and passes them to the problem.
+- When a function does not support the chosen autodiff mode, JAX's error is re-raised
+  (same type and message) with a paragraph appended that names the problem field and
+  mode that produced it and the remedies. For the Hessian that includes
+  `SQPConfig(use_exact_hessian=False)`, which defaults to `True`.
+- `tests/sqp/test_diffrax_adjoints.py` checks the documented pairing of derivative
+  modes with diffrax adjoints, cell by cell, and solves one problem per recommended
+  pairing. `diffrax` is added to the `dev` extra for it; it is not a runtime
+  dependency.
+
+### Changed
+- Gradient, Jacobian and Hessian outputs are reshaped to `(n,)`, `(n_g, n)` and
+  `(n, n)` wherever they are used, so a callable may return a row, a column or a
+  flat array. Previously a column gradient broadcast silently in `lagrangian_grad`
+  and `kkt_residuals`.
+- `objective_gradient="forward"` evaluates the objective once per iteration rather
+  than twice: the value comes from the primal pass of the JVPs.
+
+### Fixed
+- BFGS (`use_exact_hessian=False`): the secant pair mixed multipliers,
+  `y = ∇L(x_new, λ_new) − ∇L(x, λ_old)`, so every change in the multipliers was
+  read as curvature. On constrained problems this inflated the Hessian
+  approximation until the steps vanished short of a KKT point. `y` now uses
+  `λ_new` at both points. Exact-Hessian solves are unaffected.
+- Docs: the `use_exact_hessian` default is `True`, not `False` as the README and the
+  schema reference said.
+
 ## [0.3.1] - 2026-11-26
 
 ### Added

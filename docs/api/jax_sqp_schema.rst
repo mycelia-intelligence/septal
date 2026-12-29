@@ -92,8 +92,9 @@ setting ``constraint_lhs[i] == constraint_rhs[i]``.  Infinite bounds
      - ``3``
      - Iterative refinement steps in polishing
    * - ``use_exact_hessian``
-     - ``False``
-     - Use ``jax.hessian`` instead of BFGS
+     - ``True``
+     - Exact Lagrangian Hessian instead of BFGS, differentiated as set by
+       ``ParametricNLPProblem.lagrangian_hessian``
    * - ``hess_reg_delta``
      - ``1e-4``
      - Minimum eigenvalue floor for inertia correction

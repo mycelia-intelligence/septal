@@ -12,7 +12,7 @@ Two solver backends:
 
 | Backend | Entry point | AD mode | Use case |
 |---|---|---|---|
-| **JAX SQP** | `ParametricSQPFactory` / `sqp_solve_single` | `jax.grad` / `jax.hessian` | Batched parametric NLP — GPU/TPU, `vmap`-compatible |
+| **JAX SQP** | `ParametricSQPFactory` / `sqp_solve_single` | JAX autodiff, mode set per problem, or user callables | Batched parametric NLP — GPU/TPU, `vmap`-compatible |
 | **CasADi / IPOPT** | `SolverFactory` | `jvp` / `vjp` callbacks | General constrained NLP on CPU with IPOPT |
 
 ---
@@ -251,10 +251,51 @@ class ParametricNLPProblem:
     constraint_lhs:  Optional[Any]     = None    # (n_g,) lower bound on g
     constraint_rhs:  Optional[Any]     = None    # (n_g,) upper bound on g
     n_constraints:   Optional[int]     = None    # inferred from g if None
+    objective_gradient:  str | Callable = "reverse"               # or "forward", or (x, p) -> (n,)
+    constraint_jacobian: str | Callable = "forward"               # or "reverse", or (x, p) -> (n_g, n)
+    lagrangian_hessian:  str | Callable = "forward-over-reverse"  # see "Derivative modes"
 ```
 
 Equality constraint: set `constraint_lhs[i] = constraint_rhs[i] = c`.
 Inequality `g(x) ≤ 0`: set `constraint_lhs[i] = -inf`, `constraint_rhs[i] = 0`.
+
+### Derivative modes
+
+The solver needs `∇f`, the constraint Jacobian `J_g` and, with
+`use_exact_hessian=True`, the Lagrangian Hessian `∇²_xx L`. Each is set per problem,
+either as an autodiff mode or as a callable that is used as given and never
+differentiated:
+
+| Field | Modes | Callable signature |
+|---|---|---|
+| `objective_gradient` | `"reverse"` (default), `"forward"` | `(x, p) -> (n,)` |
+| `constraint_jacobian` | `"forward"` (default), `"reverse"` | `(x, p) -> (n_g, n)` |
+| `lagrangian_hessian` | `"forward-over-reverse"` (default), `"forward-over-forward"`, `"reverse-over-reverse"`, `"reverse-over-forward"` | `(x, lam, p) -> (n, n)` |
+
+The defaults are the cheapest choice for an ordinary JAX function. Change them when
+a function does not support a mode: a `lax.while_loop` has no reverse mode, a
+`jax.custom_vjp` function has no forward mode, and a differential-equation solve
+supports what its adjoint method supports. For `diffrax.diffeqsolve` (diffrax 0.7):
+
+| diffrax adjoint | `objective_gradient` | `constraint_jacobian` | exact `lagrangian_hessian` |
+|---|---|---|---|
+| `RecursiveCheckpointAdjoint` (default) | `"reverse"` | `"reverse"` | none — use BFGS |
+| `ForwardMode` | `"forward"` | `"forward"` | `"forward-over-forward"` |
+| `DirectAdjoint` | any | any | any |
+
+```python
+problem = ParametricNLPProblem(
+    objective=f, constraints=g, ...,          # f and g integrate an ODE with diffrax
+    objective_gradient="reverse",             # default adjoint: reverse mode only
+    constraint_jacobian="reverse",
+)
+cfg = SQPConfig(use_exact_hessian=False)      # no second derivatives through that adjoint
+```
+
+`use_exact_hessian` defaults to `True`, so setting the gradient and Jacobian modes is
+not enough when no Hessian mode is available. When a mode fails, JAX's error is raised
+with a paragraph appended that names the field and mode and what to change. The table
+above is checked by `tests/sqp/test_diffrax_adjoints.py`.
 
 ### `SQPConfig` (`septal.jax.sqp`)
 
@@ -283,7 +324,7 @@ Inequality `g(x) ≤ 0`: set `constraint_lhs[i] = -inf`, `constraint_rhs[i] = 0`
 | `admm_polish` | `True` | OSQP-style active-set polishing |
 | `admm_polish_reg` | `1e-8` | KKT system regularisation for polishing |
 | `admm_polish_refine` | `3` | Iterative refinement steps in polishing |
-| `use_exact_hessian` | `False` | Use `jax.hessian` instead of BFGS |
+| `use_exact_hessian` | `True` | Exact Lagrangian Hessian instead of BFGS, differentiated as set by `ParametricNLPProblem.lagrangian_hessian` |
 | `hess_reg_delta` | `1e-4` | Minimum eigenvalue floor for inertia correction |
 | `hess_reg_min` | `1e-8` | Minimum regularisation shift |
 | `nonmonotone_window` | `5` | Non-monotone line search memory M (1 = standard Armijo) |
@@ -372,7 +413,7 @@ casadify(fn, n_d, n_out)          # auto-select: forward if n_out > n_d
 
 At iterate `(x_k, λ_k)`:
 
-1. **Evaluate** `f_k, ∇f_k, g_k, J_k` via `jax.value_and_grad` and `jax.jacfwd`
+1. **Evaluate** `f_k, ∇f_k, g_k, J_k` in the problem's derivative modes (default: reverse-mode gradient, forward-mode Jacobian; see [Derivative modes](#derivative-modes))
 2. **QP subproblem** — solve for step `d_k`:
    ```
    min  ½ dᵀ H_k d + ∇f_kᵀ d
@@ -383,12 +424,12 @@ At iterate `(x_k, λ_k)`:
 3. **Penalty update** — `ρ_k = max(‖λ_k‖_∞ + ε_ρ, ρ_{k-1})`
 4. **Line search** — Armijo backtracking on L1 merit `φ(x; ρ) = f + ρ‖c‖₁`
 5. **Primal update** — `x_{k+1} = x_k + α_k d_k`, `λ_{k+1} = λ_QP`
-6. **Hessian update** — damped BFGS (Powell 1978) or exact `∇²_xx L` via `jax.hessian`
+6. **Hessian update** — damped BFGS (Powell 1978) or exact `∇²_xx L` in the mode set by `lagrangian_hessian`
 7. **Convergence** — projected-gradient stationarity ≤ `tol_stationarity` **and** L∞ feasibility ≤ `tol_feasibility`
 
 ### Robustness features
 
-**Exact Lagrangian Hessian** (`use_exact_hessian=True`): computes `∇²_xx L = ∇²f + Σ λᵢ ∇²gᵢ` via `jax.hessian`. Combined with inertia correction (`hess_reg_delta`) to ensure the QP Hessian remains PD on curved constraint manifolds.
+**Exact Lagrangian Hessian** (`use_exact_hessian=True`): computes `∇²_xx L = ∇²f + Σ λᵢ ∇²gᵢ` in the autodiff mode set by `ParametricNLPProblem.lagrangian_hessian` (default forward-over-reverse, i.e. `jax.hessian`). Combined with inertia correction (`hess_reg_delta`) to ensure the QP Hessian remains PD on curved constraint manifolds.
 
 **Ruiz diagonal equilibration** (`admm_ruiz_iter=10`): scales constraint rows/columns to unit ∞-norm before ADMM. Removes scale imbalance that stalls ADMM convergence on problems with mixed-scale constraints.
 
